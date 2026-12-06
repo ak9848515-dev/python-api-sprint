@@ -150,3 +150,28 @@ def test_export_posts_to_csv_flattens_newlines(tmp_path):
     assert rows[0]["post_id"] == "101"
     assert rows[0]["title"] == "Sample Title"
     assert rows[0]["body_preview"] == "Line one Line two Line three"
+    
+def test_send_webhook_summary_attaches_idempotency_key(monkeypatch):
+    import app as client_app
+
+    monkeypatch.setattr(client_app, "WEBHOOK_URL", "http://example.test/webhook")
+    monkeypatch.setattr(client_app, "WEBHOOK_SECRET", "test-secret")
+
+    mock_session = MagicMock()
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {"received": True}
+    mock_session.post.return_value = mock_response
+
+    summary = {
+        "source": "jsonplaceholder",
+        "user_id": 1,
+        "records_synced": 10,
+        "output_file": "user_1_posts.csv",
+        "synced_at_utc": "2026-12-06T00:00:00+00:00",
+    }
+    client_app.send_webhook_summary(mock_session, summary)
+
+    _, kwargs = mock_session.post.call_args
+    assert kwargs["headers"]["X-Webhook-Secret"] == "test-secret"
+    assert kwargs["headers"]["X-Idempotency-Key"] == "jsonplaceholder:1:2026-12-06T00:00:00+00:00"
