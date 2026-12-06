@@ -1,21 +1,29 @@
 import csv
 from unittest.mock import MagicMock
+import pytest
 from fastapi.testclient import TestClient
+import server
 from app import export_posts_to_csv, fetch_all_user_posts
-from server import EXPECTED_SECRET, app
-
-client = TestClient(app)
 
 
-# --- Server Endpoint Tests (FastAPI + Pydantic) ---
+@pytest.fixture
+def api_client(tmp_path, monkeypatch):
+    """Provide a FastAPI TestClient backed by an isolated temporary SQLite database."""
+    test_db = str(tmp_path / "test_sync_logs.db")
+    monkeypatch.setattr(server, "DB_PATH", test_db)
+    with TestClient(server.app) as client:
+        yield client
 
-def test_health_check():
-    response = client.get("/health")
+
+# --- Server Endpoint Tests (FastAPI + Pydantic + SQLite) ---
+
+def test_health_check(api_client):
+    response = api_client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
 
 
-def test_webhook_rejects_invalid_secret():
+def test_webhook_rejects_invalid_secret(api_client):
     payload = {
         "source": "jsonplaceholder",
         "user_id": 1,
@@ -23,7 +31,7 @@ def test_webhook_rejects_invalid_secret():
         "output_file": "user_1_posts.csv",
         "synced_at_utc": "2026-12-06T00:00:00+00:00",
     }
-    response = client.post(
+    response = api_client.post(
         "/webhook/sync-alert",
         json=payload,
         headers={"X-Webhook-Secret": "wrong_secret"},
@@ -32,7 +40,7 @@ def test_webhook_rejects_invalid_secret():
     assert response.json()["detail"] == "Invalid or missing X-Webhook-Secret header"
 
 
-def test_webhook_rejects_negative_user_id():
+def test_webhook_rejects_negative_user_id(api_client):
     payload = {
         "source": "jsonplaceholder",
         "user_id": -5,
@@ -40,15 +48,15 @@ def test_webhook_rejects_negative_user_id():
         "output_file": "user_1_posts.csv",
         "synced_at_utc": "2026-12-06T00:00:00+00:00",
     }
-    response = client.post(
+    response = api_client.post(
         "/webhook/sync-alert",
         json=payload,
-        headers={"X-Webhook-Secret": EXPECTED_SECRET},
+        headers={"X-Webhook-Secret": server.EXPECTED_SECRET},
     )
     assert response.status_code == 422
 
 
-def test_webhook_accepts_valid_payload():
+def test_webhook_persists_and_lists_sync_logs(api_client):
     payload = {
         "source": "jsonplaceholder",
         "user_id": 1,
@@ -56,16 +64,25 @@ def test_webhook_accepts_valid_payload():
         "output_file": "user_1_posts.csv",
         "synced_at_utc": "2026-12-06T00:00:00+00:00",
     }
-    response = client.post(
+    post_resp = api_client.post(
         "/webhook/sync-alert",
         json=payload,
-        headers={"X-Webhook-Secret": EXPECTED_SECRET},
+        headers={"X-Webhook-Secret": server.EXPECTED_SECRET},
     )
-    assert response.status_code == 200
-    assert response.json() == {
-        "received": True,
-        "message": "Processed 10 records from jsonplaceholder",
-    }
+    assert post_resp.status_code == 200
+    body = post_resp.json()
+    assert body["received"] is True
+    assert body["event_id"] == 1
+
+    logs_resp = api_client.get(
+        "/sync-logs",
+        headers={"X-Webhook-Secret": server.EXPECTED_SECRET},
+    )
+    assert logs_resp.status_code == 200
+    logs_data = logs_resp.json()
+    assert logs_data["count"] == 1
+    assert logs_data["events"][0]["source"] == "jsonplaceholder"
+    assert logs_data["events"][0]["records_synced"] == 10
 
 
 # --- Client ETL Tests (Pagination & CSV Normalization) ---
@@ -77,7 +94,7 @@ def test_pagination_stops_on_partial_page():
     page_1_resp.json.return_value = [{"id": 1}, {"id": 2}]
 
     page_2_resp = MagicMock()
-    page_2_resp.json.return_value = [{"id": 3}]  # partial batch (1 < page_size=2)
+    page_2_resp.json.return_value = [{"id": 3}]
 
     mock_session.get.side_effect = [page_1_resp, page_2_resp]
 
