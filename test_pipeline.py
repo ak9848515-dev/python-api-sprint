@@ -83,6 +83,33 @@ def test_webhook_persists_and_lists_sync_logs(api_client):
     assert logs_data["count"] == 1
     assert logs_data["events"][0]["source"] == "jsonplaceholder"
     assert logs_data["events"][0]["records_synced"] == 10
+    
+def test_webhook_ignores_duplicate_idempotency_key(api_client):
+    payload = {
+        "source": "jsonplaceholder",
+        "user_id": 1,
+        "records_synced": 10,
+        "output_file": "user_1_posts.csv",
+        "synced_at_utc": "2026-12-06T00:00:00+00:00",
+    }
+    headers = {
+        "X-Webhook-Secret": server.EXPECTED_SECRET,
+        "X-Idempotency-Key": "sync-run-001",
+    }
+
+    first = api_client.post("/webhook/sync-alert", json=payload, headers=headers)
+    second = api_client.post("/webhook/sync-alert", json=payload, headers=headers)
+
+    assert first.status_code == 200
+    assert first.json()["duplicate"] is False
+    assert first.json()["event_id"] == 1
+
+    assert second.status_code == 200
+    assert second.json()["duplicate"] is True
+    assert second.json()["event_id"] == 1
+
+    logs = api_client.get("/sync-logs", headers={"X-Webhook-Secret": server.EXPECTED_SECRET}).json()
+    assert logs["count"] == 1
 
 
 # --- Client ETL Tests (Pagination & CSV Normalization) ---

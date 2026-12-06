@@ -12,12 +12,13 @@ EXPECTED_SECRET = os.getenv("WEBHOOK_SECRET", "local_dev_secret_99")
 
 
 def init_db() -> None:
-    """Create the sync_events table if it does not already exist."""
+    """Create the sync_events table with a unique idempotency_key constraint."""
     with sqlite3.connect(DB_PATH) as conn:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS sync_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                idempotency_key TEXT UNIQUE,
                 source TEXT NOT NULL,
                 user_id INTEGER NOT NULL,
                 records_synced INTEGER NOT NULL,
@@ -37,7 +38,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="VedMoulya Integration Receiver",
-    version="1.1.0",
+    version="1.2.0",
     lifespan=lifespan,
 )
 
@@ -59,17 +60,24 @@ def health_check() -> dict:
 def receive_sync_alert(
     payload: SyncSummaryPayload,
     x_webhook_secret: str | None = Header(default=None),
+    x_idempotency_key: str | None = Header(default=None),
 ) -> dict:
     if x_webhook_secret != EXPECTED_SECRET:
         raise HTTPException(status_code=401, detail="Invalid or missing X-Webhook-Secret header")
 
+    # Fallback key derived from source, user_id, and UTC timestamp if header is omitted
+    dedup_key = x_idempotency_key or f"{payload.source}:{payload.user_id}:{payload.synced_at_utc}"
+
     with sqlite3.connect(DB_PATH) as conn:
         cursor = conn.execute(
             """
-            INSERT INTO sync_events (source, user_id, records_synced, output_file, synced_at_utc)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT OR IGNORE INTO sync_events (
+                idempotency_key, source, user_id, records_synced, output_file, synced_at_utc
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
+                dedup_key,
                 payload.source,
                 payload.user_id,
                 payload.records_synced,
@@ -77,11 +85,25 @@ def receive_sync_alert(
                 payload.synced_at_utc,
             ),
         )
-        event_id = cursor.lastrowid
         conn.commit()
+
+        if cursor.rowcount == 0:
+            existing = conn.execute(
+                "SELECT id FROM sync_events WHERE idempotency_key = ?",
+                (dedup_key,),
+            ).fetchone()
+            return {
+                "received": True,
+                "duplicate": True,
+                "event_id": existing[0],
+                "message": "Duplicate webhook ignored; returning existing event",
+            }
+
+        event_id = cursor.lastrowid
 
     return {
         "received": True,
+        "duplicate": False,
         "event_id": event_id,
         "message": f"Processed {payload.records_synced} records from {payload.source}",
     }
@@ -99,7 +121,7 @@ def list_sync_logs(
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             """
-            SELECT id, source, user_id, records_synced, output_file, synced_at_utc
+            SELECT id, idempotency_key, source, user_id, records_synced, output_file, synced_at_utc
             FROM sync_events
             ORDER BY id DESC
             LIMIT ?
