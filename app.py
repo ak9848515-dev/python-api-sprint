@@ -1,4 +1,6 @@
-﻿import os
+﻿import csv
+import os
+from datetime import datetime, timezone
 import requests
 from dotenv import load_dotenv
 from requests.adapters import HTTPAdapter
@@ -22,7 +24,7 @@ def build_resilient_client() -> requests.Session:
 
     retry_strategy = Retry(
         total=3,
-        backoff_factor=1,  # waits 1s, 2s, 4s between retries
+        backoff_factor=1,
         status_forcelist=[429, 500, 502, 503, 504],
         allowed_methods=["GET", "POST", "PUT", "DELETE"],
     )
@@ -58,7 +60,6 @@ def fetch_all_user_posts(session: requests.Session, user_id: int, page_size: int
         all_records.extend(batch)
         print(f"Page {page}: fetched {len(batch)} records (running total: {len(all_records)})")
 
-        # If fewer records returned than requested, we reached the final page
         if len(batch) < page_size:
             break
 
@@ -67,7 +68,32 @@ def fetch_all_user_posts(session: requests.Session, user_id: int, page_size: int
     return all_records
 
 
+def export_posts_to_csv(posts: list[dict], output_path: str) -> None:
+    """Normalize raw JSON payloads and write them to a clean CSV file."""
+    synced_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    fieldnames = ["post_id", "author_id", "title", "body_preview", "synced_at_utc"]
+
+    with open(output_path, mode="w", newline="", encoding="utf-8") as csv_file:
+        writer = csv.DictWriter(csv_file, fieldnames=fieldnames)
+        writer.writeheader()
+
+        for item in posts:
+            # Flatten multiline strings so CSV rows stay single-line and clean
+            clean_body = " ".join(item.get("body", "").splitlines())
+            writer.writerow({
+                "post_id": item.get("id"),
+                "author_id": item.get("userId"),
+                "title": item.get("title", "").strip(),
+                "body_preview": clean_body[:60] + ("..." if len(clean_body) > 60 else ""),
+                "synced_at_utc": synced_at,
+            })
+
+    print(f"Exported {len(posts)} normalized rows to {output_path}")
+
+
 if __name__ == "__main__":
     client = build_resilient_client()
     posts = fetch_all_user_posts(client, user_id=1, page_size=4)
-    print(f"\nCompleted full sync: {len(posts)} total posts retrieved for user 1.")
+
+    if posts:
+        export_posts_to_csv(posts, "user_1_posts.csv")
