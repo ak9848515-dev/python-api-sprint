@@ -11,6 +11,7 @@ load_dotenv()
 BASE_URL = os.getenv("API_BASE_URL", "https://jsonplaceholder.typicode.com")
 API_TOKEN = os.getenv("API_TOKEN")
 WEBHOOK_URL = os.getenv("WEBHOOK_URL", "").strip()
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 
@@ -95,15 +96,19 @@ def export_posts_to_csv(posts: list[dict], output_path: str) -> str:
 
 
 def send_webhook_summary(session: requests.Session, summary: dict) -> None:
-    """POST structured sync metadata to an n8n or generic webhook endpoint."""
+    """POST structured sync metadata with shared-secret auth to a webhook endpoint."""
     if not WEBHOOK_URL:
         print("[Webhook] Skipped (WEBHOOK_URL not set in .env)")
         return
 
+    headers = {}
+    if WEBHOOK_SECRET:
+        headers["X-Webhook-Secret"] = WEBHOOK_SECRET
+
     try:
-        response = session.post(WEBHOOK_URL, json=summary, timeout=10)
+        response = session.post(WEBHOOK_URL, json=summary, headers=headers, timeout=10)
         response.raise_for_status()
-        print(f"[Webhook] Delivered summary (HTTP {response.status_code})")
+        print(f"[Webhook] Delivered summary (HTTP {response.status_code}): {response.json()}")
     except requests.exceptions.RequestException as err:
         print(f"[Webhook Error] {err}")
 
