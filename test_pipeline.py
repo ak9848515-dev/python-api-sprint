@@ -157,11 +157,12 @@ def test_send_webhook_summary_attaches_idempotency_key(monkeypatch):
     monkeypatch.setattr(client_app, "WEBHOOK_URL", "http://example.test/webhook")
     monkeypatch.setattr(client_app, "WEBHOOK_SECRET", "test-secret")
 
-    mock_session = MagicMock()
+    mock_post = MagicMock()
     mock_response = MagicMock()
     mock_response.status_code = 200
     mock_response.json.return_value = {"received": True}
-    mock_session.post.return_value = mock_response
+    mock_post.return_value = mock_response
+    monkeypatch.setattr(client_app.requests, "post", mock_post)
 
     summary = {
         "source": "jsonplaceholder",
@@ -170,8 +171,9 @@ def test_send_webhook_summary_attaches_idempotency_key(monkeypatch):
         "output_file": "user_1_posts.csv",
         "synced_at_utc": "2026-12-06T00:00:00+00:00",
     }
-    client_app.send_webhook_summary(mock_session, summary)
+    client_app.send_webhook_summary(MagicMock(), summary)
 
-    _, kwargs = mock_session.post.call_args
+    _, kwargs = mock_post.call_args
     assert kwargs["headers"]["X-Webhook-Secret"] == "test-secret"
     assert kwargs["headers"]["X-Idempotency-Key"] == "jsonplaceholder:1:2026-12-06T00:00:00+00:00"
+    assert "Authorization" not in kwargs["headers"]

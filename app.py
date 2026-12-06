@@ -96,19 +96,21 @@ def export_posts_to_csv(posts: list[dict], output_path: str) -> str:
 
 
 def send_webhook_summary(session: requests.Session, summary: dict) -> None:
-    """POST structured sync metadata with shared-secret and idempotency headers."""
+    """POST structured sync metadata with isolated shared-secret and idempotency headers."""
     if not WEBHOOK_URL:
         print("[Webhook] Skipped (WEBHOOK_URL not set in .env)")
         return
 
     headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "VedMoulya-Integration-Client/1.0",
         "X-Idempotency-Key": f"{summary['source']}:{summary['user_id']}:{summary['synced_at_utc']}",
     }
     if WEBHOOK_SECRET:
         headers["X-Webhook-Secret"] = WEBHOOK_SECRET
 
     try:
-        response = session.post(WEBHOOK_URL, json=summary, headers=headers, timeout=10)
+        response = requests.post(WEBHOOK_URL, json=summary, headers=headers, timeout=10)
         response.raise_for_status()
         print(f"[Webhook] Delivered summary (HTTP {response.status_code}): {response.json()}")
     except requests.exceptions.RequestException as err:
