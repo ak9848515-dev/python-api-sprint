@@ -10,6 +10,9 @@ load_dotenv()
 
 BASE_URL = os.getenv("API_BASE_URL", "https://jsonplaceholder.typicode.com")
 API_TOKEN = os.getenv("API_TOKEN")
+WEBHOOK_URL = os.getenv("WEBHOOK_URL", "").strip()
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 
 
 def build_resilient_client() -> requests.Session:
@@ -68,8 +71,8 @@ def fetch_all_user_posts(session: requests.Session, user_id: int, page_size: int
     return all_records
 
 
-def export_posts_to_csv(posts: list[dict], output_path: str) -> None:
-    """Normalize raw JSON payloads and write them to a clean CSV file."""
+def export_posts_to_csv(posts: list[dict], output_path: str) -> str:
+    """Normalize raw JSON payloads, write to CSV, and return the UTC sync timestamp."""
     synced_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     fieldnames = ["post_id", "author_id", "title", "body_preview", "synced_at_utc"]
 
@@ -78,7 +81,6 @@ def export_posts_to_csv(posts: list[dict], output_path: str) -> None:
         writer.writeheader()
 
         for item in posts:
-            # Flatten multiline strings so CSV rows stay single-line and clean
             clean_body = " ".join(item.get("body", "").splitlines())
             writer.writerow({
                 "post_id": item.get("id"),
@@ -89,6 +91,40 @@ def export_posts_to_csv(posts: list[dict], output_path: str) -> None:
             })
 
     print(f"Exported {len(posts)} normalized rows to {output_path}")
+    return synced_at
+
+
+def send_webhook_summary(session: requests.Session, summary: dict) -> None:
+    """POST structured sync metadata to an n8n or generic webhook endpoint."""
+    if not WEBHOOK_URL:
+        print("[Webhook] Skipped (WEBHOOK_URL not set in .env)")
+        return
+
+    try:
+        response = session.post(WEBHOOK_URL, json=summary, timeout=10)
+        response.raise_for_status()
+        print(f"[Webhook] Delivered summary (HTTP {response.status_code})")
+    except requests.exceptions.RequestException as err:
+        print(f"[Webhook Error] {err}")
+
+
+def send_telegram_alert(session: requests.Session, message: str) -> None:
+    """Send a plain-text status alert via the Telegram Bot API."""
+    if not (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID):
+        print("[Telegram] Skipped (TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID not set in .env)")
+        return
+
+    tg_url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    payload = {
+        "chat_id": TELEGRAM_CHAT_ID,
+        "text": message,
+    }
+    try:
+        response = session.post(tg_url, json=payload, timeout=10)
+        response.raise_for_status()
+        print(f"[Telegram] Alert sent (HTTP {response.status_code})")
+    except requests.exceptions.RequestException as err:
+        print(f"[Telegram Error] {err}")
 
 
 if __name__ == "__main__":
@@ -96,4 +132,22 @@ if __name__ == "__main__":
     posts = fetch_all_user_posts(client, user_id=1, page_size=4)
 
     if posts:
-        export_posts_to_csv(posts, "user_1_posts.csv")
+        csv_file = "user_1_posts.csv"
+        synced_at = export_posts_to_csv(posts, csv_file)
+
+        summary_payload = {
+            "source": "jsonplaceholder",
+            "user_id": 1,
+            "records_synced": len(posts),
+            "output_file": csv_file,
+            "synced_at_utc": synced_at,
+        }
+        send_webhook_summary(client, summary_payload)
+
+        alert_text = (
+            f"ETL Sync Complete\n"
+            f"User ID: 1 | Records: {len(posts)}\n"
+            f"File: {csv_file}\n"
+            f"UTC: {synced_at}"
+        )
+        send_telegram_alert(client, alert_text)
