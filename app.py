@@ -1,53 +1,48 @@
-﻿import requests
+﻿import os
+import requests
+from dotenv import load_dotenv
 
-BASE_URL = "https://jsonplaceholder.typicode.com"
+# Load variables from .env into os.environ
+load_dotenv()
 
-def get_user(user_id: int) -> dict | None:
-    url = f"{BASE_URL}/users/{user_id}"
-    try:
-        response = requests.get(url, timeout=10)
-        response.raise_for_status()
-        return response.json()
-    except requests.exceptions.HTTPError as err:
-        print(f"[HTTP Error] Status {err.response.status_code} for {url}")
-    except requests.exceptions.RequestException as err:
-        print(f"[Network Error] {err}")
-    return None
+BASE_URL = os.getenv("API_BASE_URL", "https://jsonplaceholder.typicode.com")
+API_TOKEN = os.getenv("API_TOKEN")
 
-def create_post(user_id: int, title: str, body: str) -> dict | None:
-    url = f"{BASE_URL}/posts"
-    headers = {
-        "Content-Type": "application/json",
+
+def build_client() -> requests.Session:
+    """Create a reusable HTTP session with default auth and JSON headers."""
+    session = requests.Session()
+    session.headers.update({
         "Accept": "application/json",
-    }
-    payload = {
+        "User-Agent": "VedMoulya-Integration-Client/1.0",
+    })
+    if API_TOKEN:
+        session.headers["Authorization"] = f"Bearer {API_TOKEN}"
+    return session
+
+
+def fetch_user_posts(session: requests.Session, user_id: int, limit: int = 3) -> list[dict]:
+    """Fetch filtered posts using URL query parameters."""
+    url = f"{BASE_URL}/posts"
+    query_params = {
         "userId": user_id,
-        "title": title,
-        "body": body,
+        "_limit": limit,
     }
     try:
-        response = requests.post(url, json=payload, headers=headers, timeout=10)
+        response = session.get(url, params=query_params, timeout=10)
         response.raise_for_status()
-        print(f"POST Status Code: {response.status_code}")
+        print(f"Final Request URL: {response.url}")
         return response.json()
     except requests.exceptions.RequestException as err:
-        print(f"[POST Error] {err}")
-    return None
+        print(f"[Fetch Posts Error] {err}")
+        return []
+
 
 if __name__ == "__main__":
-    # 1. Fetch an existing user (valid)
-    user = get_user(1)
-    if user:
-        print(f"Fetched User: {user['name']} ({user['email']})")
+    client = build_client()
+    print(f"Auth Header Attached: {client.headers.get('Authorization')}")
 
-    # 2. Test error handling with a non-existent user (triggers 404)
-    missing_user = get_user(9999)
-
-    # 3. Create a new resource via POST
-    created = create_post(
-        user_id=1,
-        title="Integration Check",
-        body="Testing REST POST payload from Python",
-    )
-    if created:
-        print(f"Created Resource ID: {created['id']} | Title: {created['title']}")
+    posts = fetch_user_posts(client, user_id=1, limit=3)
+    print(f"Retrieved {len(posts)} posts:")
+    for post in posts:
+        print(f"  - [#{post['id']}] {post['title']}")
