@@ -80,6 +80,15 @@ def forward_to_webhook(lead_data: dict) -> str:
 init_db()
 
 
+@app.get("/")
+def root():
+    return {
+        "service": "Vastraa Handlooms - Lead Intake Service",
+        "docs_url": "/docs",
+        "endpoints": ["/leads/intake", "/leads", "/leads/retry-failed"],
+    }
+
+
 @app.post("/leads/intake")
 def intake_lead(payload: LeadIntakeRequest):
     created_at = datetime.now(timezone.utc).isoformat()
