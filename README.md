@@ -10,6 +10,7 @@ Production-oriented FastAPI services, resilient HTTP ETL pipelines, and webhook 
 | `client_sim_01_leads/` | **Vastraa Handlooms — Lead Intake Service** | Webhook intake (`POST /leads/intake`), Indian `+91` phone normalization, SQLite `lead_id` & `phone` deduplication, n8n forwarding, and failed-delivery replay queue (`POST /leads/retry-failed`) |
 | `client_sim_02_bulk_sync/` | **Deccan Looms Logistics — Bulk Order Sync API** | `X-API-Key` security dependency, `207 Multi-Status` partial-failure batch ingestion (`POST /orders/batch`), rate-paced upstream dispatch (`MAX_RPS`), and HTTP `429 Retry-After` backoff (`POST /orders/dispatch-sync`) |
 | `client_sim_03_rfq_extractor/` | **Kaveri Silk Exports — AI RFQ Extractor** | Unstructured inquiry-to-JSON extraction (`POST /rfq/extract`), Pydantic `@computed_field` line/grand totals, 15-char GSTIN validation, `503` retry backoff, and CSV audit export (`GET /rfq/export.csv`) |
+| `client_sim_04_sap_bridge/` | **Malnad Textiles — ERP / SAP Batch & Webhook Bridge** | Storefront/n8n JSON-to-`ORDERS05` IDoc mapping (`KUNNR` 10-digit padding, `MATNR`, `WERKS`, `MENGE`), idempotent job scheduling (`POST /sap/orders/ingest`), batch execution (`POST /sap/jobs/run-batch`), and failed-job replay (`POST /sap/jobs/retry-errors`) |
 
 ## Local Setup
 
