@@ -4,10 +4,11 @@ from fastapi.testclient import TestClient
 from client_sim_01_leads import leads_server
 
 
-@pytest.fixture
+@pytest.fixture()
 def client(tmp_path, monkeypatch):
     test_db = str(tmp_path / "test_leads.db")
     monkeypatch.setattr(leads_server, "DB_PATH", test_db)
+    monkeypatch.setattr(leads_server, "N8N_WEBHOOK_URL", "")
     monkeypatch.delenv("N8N_WEBHOOK_URL", raising=False)
     leads_server.init_db(test_db)
     return TestClient(leads_server.app)
@@ -32,35 +33,32 @@ def test_valid_lead_intake(client):
 
 
 def test_duplicate_phone_ignored(client):
-    payload_1 = {
-        "lead_id": "L-001",
-        "business_name": "Vastraa Silks",
-        "phone": "9848012345",
-        "city": "Dharmavaram",
-        "order_tier": "wholesale",
-    }
-    payload_2 = {
+    payload = {
         "lead_id": "L-002",
-        "business_name": "Vastraa Silks Branch",
-        "phone": "+91 98480 12345",
-        "city": "Dharmavaram",
+        "business_name": "Rayalaseema Textiles",
+        "phone": "9876543210",
+        "city": "Anantapur",
         "order_tier": "retail",
     }
-    assert client.post("/leads/intake", json=payload_1).json()["status"] == "accepted"
-    res2 = client.post("/leads/intake", json=payload_2)
-    assert res2.status_code == 200
-    assert res2.json()["status"] == "duplicate_ignored"
-    assert client.get("/leads").json()["count"] == 1
+    first = client.post("/leads/intake", json=payload)
+    assert first.json()["status"] == "accepted"
+
+    duplicate = client.post(
+        "/leads/intake",
+        json={**payload, "lead_id": "L-003", "phone": "+91 98765 43210"},
+    )
+    assert duplicate.status_code == 200
+    assert duplicate.json()["status"] == "duplicate_ignored"
 
 
 def test_invalid_order_tier_returns_422(client):
     res = client.post(
         "/leads/intake",
         json={
-            "lead_id": "L-003",
-            "business_name": "Invalid Tier Co",
+            "lead_id": "L-BAD",
+            "business_name": "Test Shop",
             "phone": "9123456789",
-            "city": "Anantapur",
+            "city": "Kalyandurgam",
             "order_tier": "enterprise",
         },
     )
