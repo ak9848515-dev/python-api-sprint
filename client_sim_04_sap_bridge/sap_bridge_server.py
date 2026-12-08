@@ -34,6 +34,7 @@ def init_db(db_path: str | None = None) -> None:
                 kunnr TEXT NOT NULL,
                 matnr TEXT NOT NULL,
                 werks TEXT NOT NULL,
+                vkorg TEXT NOT NULL DEFAULT '1000',
                 menge INTEGER NOT NULL,
                 sap_payload_json TEXT NOT NULL,
                 job_status TEXT NOT NULL DEFAULT 'SCHEDULED',
@@ -61,6 +62,7 @@ class IncomingWebOrder(BaseModel):
     customer_code: str = Field(..., min_length=1, max_length=10)
     sku: str = Field(..., min_length=2, max_length=18)
     plant: str = Field(default="1000", min_length=4, max_length=4)
+    sales_org: str = Field(default="1000", min_length=4, max_length=4)
     quantity: int = Field(..., gt=0)
 
     @field_validator("customer_code")
@@ -76,15 +78,16 @@ class IncomingWebOrder(BaseModel):
     def normalize_matnr(cls, value: str) -> str:
         return value.strip().upper()
 
-    @field_validator("plant")
+    @field_validator("plant", "sales_org")
     @classmethod
-    def normalize_werks(cls, value: str) -> str:
+    def normalize_werks_and_vkorg(cls, value: str) -> str:
         return value.strip().upper()
 
     def to_sap_segment(self) -> dict[str, Any]:
         return {
             "IDOC_TYPE": "ORDERS05",
             "E1EDK01": {"BELNR": self.external_order_id},
+            "E1EDK14": {"QUALF": "008", "ORGID": self.sales_org},
             "E1EDKA1": {"PARVW": "AG", "PARTN": self.customer_code},
             "E1EDP01": {
                 "MATNR": self.sku,
@@ -177,16 +180,17 @@ def ingest_web_order(order: IncomingWebOrder):
             conn.execute(
                 """
                 INSERT INTO sap_jobs (
-                    external_order_id, kunnr, matnr, werks, menge,
+                    external_order_id, kunnr, matnr, werks, vkorg, menge,
                     sap_payload_json, job_status, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, 'SCHEDULED', ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'SCHEDULED', ?)
                 """,
                 (
                     order.external_order_id,
                     order.customer_code,
                     order.sku,
                     order.plant,
+                    order.sales_org,
                     order.quantity,
                     json.dumps(sap_segment),
                     created_at,
@@ -205,6 +209,7 @@ def ingest_web_order(order: IncomingWebOrder):
         "kunnr": order.customer_code,
         "matnr": order.sku,
         "werks": order.plant,
+        "vkorg": order.sales_org,
         "menge": order.quantity,
         "sap_segment": sap_segment,
     }
